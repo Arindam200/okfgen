@@ -22,7 +22,7 @@ Use explicit flags for agent and CI runs:
 ```bash
 okfgen generate "Document the architecture, public interfaces, and operating procedures" \
   --provider nebius \
-  --model meta-llama/Llama-3.3-70B-Instruct \
+  --model openai/gpt-oss-120b \
   --source ./src ./docs ./openapi.yaml \
   --output ./knowledge
 ```

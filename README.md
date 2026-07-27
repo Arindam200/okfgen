@@ -274,7 +274,7 @@ import { generateBundle } from "okfgen";
 
 const result = await generateBundle({
   provider: "nebius",
-  model: "meta-llama/Llama-3.3-70B-Instruct",
+  model: "openai/gpt-oss-120b",
   apiKey: process.env.NEBIUS_API_KEY,
   request: "Document the catalog represented by these files",
   sources: ["./catalog"],
@@ -304,14 +304,11 @@ The published package includes [SKILL.md](./SKILL.md), which gives Codex, Claude
 ## Development
 
 ```bash
-npm run typecheck
-npm test
-npm run build
-npm run test:stress
+npm run check
 npm pack --dry-run
 ```
 
-`test:stress` builds the package and drives the real CLI against temporary local fake-model and viewer servers. It covers provider configuration, initialization, model-response repair, generation, safe updates, explicit pruning, validation, strict linting, migration, credential redaction, and the explorer.
+`npm run check` runs the unit tests, typecheck, build, and the stress harness. The stress harness drives the real CLI against temporary local fake-model and viewer servers. It covers provider configuration, initialization, model-response repair, generation, safe updates, explicit pruning, validation, strict linting, migration, credential redaction, and the explorer.
 
 Before publishing, confirm the package name is available and run:
 
