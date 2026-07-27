@@ -12,6 +12,7 @@ import {
   OKFGEN_PROVIDER_ENV_KEY,
   resolveConfigValue,
   resolveProvider,
+  resetOkfgenEnv,
   saveOkfgenEnv,
   setSessionConfig,
 } from "./config.js";
@@ -27,12 +28,14 @@ const shellCommands = [
   { syntax: "/update [request]", name: "update", description: "Refresh the last generated bundle" },
   { syntax: "/view [directory]", name: "view", description: "Open the local document explorer" },
   { syntax: "/validate [directory]", name: "validate", description: "Check an existing bundle" },
+  { syntax: "/lint [directory]", name: "lint", description: "Check bundle quality" },
+  { syntax: "/migrate [directory]", name: "migrate", description: "Migrate a bundle to OKF v0.2" },
   { syntax: "/providers", name: "providers", description: "List providers and API-key variables" },
   { syntax: "/provider [name]", name: "provider", description: "Change provider for this session" },
   { syntax: "/model [id]", name: "model", description: "Change model for this session" },
   { syntax: "/api-key", name: "api-key", description: "Enter or replace a credential" },
   { syntax: "/status", name: "status", description: "Show effective config and its sources" },
-  { syntax: "/config save|reset", name: "config", description: "Manage saved provider/model defaults" },
+  { syntax: "/config save|reset", name: "config", description: "Save preferences or restart provider setup" },
   { syntax: "/commands", name: "commands", description: "Show the complete command guide" },
   { syntax: "/exit", name: "exit", description: "Close OKFgen" },
 ] as const;
@@ -112,7 +115,107 @@ export function commandSuggestions(input: string): typeof shellCommands[number][
 
 export async function startInteractiveShell(program: Command, version: string): Promise<void> {
   shellActive = true;
-  await showFirstRunWordmark();
+  try {
+    await showFirstRunWordmark();
+    let forceProviderSetup = false;
+
+    while (true) {
+      const setupPending = forceProviderSetup || !resolveProvider().value;
+      forceProviderSetup = false;
+      await showShellHeader(version, setupPending);
+      if (setupPending) await runProviderSetup(program);
+      console.log(`${pc.dim("—")} ${pc.cyan("Ready")} ${pc.dim("— /generate to start · /commands for everything")}`);
+
+      let restartSetup = false;
+      const terminal = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        while (true) {
+          const input = (await questionWithCommandHints(terminal, `\n${pc.cyan(">")} `)).trim();
+          if (!input) continue;
+          if (!input.startsWith("/")) {
+            console.log(pc.yellow("Use a slash command to get started."));
+            console.log(`${pc.dim("Hint:")} ${pc.cyan('/generate "Document our API" --source ./docs')}`);
+            continue;
+          }
+
+          let args: string[];
+          try {
+            args = splitCommandLine(input.slice(1));
+          } catch (error) {
+            console.log(pc.red(error instanceof Error ? error.message : String(error)));
+            continue;
+          }
+          const [command, ...rest] = args;
+          if (!command) continue;
+          if (command === "exit" || command === "quit") break;
+          if (command === "help" || command === "commands") {
+            printCommandHelp();
+            continue;
+          }
+          try {
+            if (command === "status" || command === "config") {
+              if (rest[0] === "save") await savePreferences();
+              else if (rest[0] === "reset") {
+                await resetPreferences();
+                restartSetup = true;
+                break;
+              } else printStatus();
+              continue;
+            }
+            if (command === "provider") {
+              await changeProvider(rest[0]);
+              continue;
+            }
+            if (command === "model") {
+              await changeModel(rest.join(" "));
+              continue;
+            }
+            if (command === "api-key") {
+              await changeApiKey();
+              continue;
+            }
+          } catch (error) {
+            if (!(error instanceof PromptCancelledError)) {
+              console.log(`${pc.red("Could not update configuration:")} ${friendlyError(error)}`);
+            }
+            continue;
+          }
+          if (!["generate", "update", "view", "validate", "lint", "migrate", "providers"].includes(command)) {
+            console.log(pc.yellow(`Unknown command /${command}.`));
+            console.log(`${pc.dim("Hint:")} Type ${pc.cyan("/commands")} to see the available commands.`);
+            continue;
+          }
+
+          try {
+            const invocation = shellInvocation(command, rest);
+            await program.parseAsync(["node", "okfgen", ...invocation]);
+            const hint = commandHint(invocation[0] ?? command);
+            if (hint) console.log(`\n${pc.dim("Next:")} ${hint}`);
+          } catch (error) {
+            if (error instanceof PromptCancelledError) continue;
+            if (error instanceof CommanderError) {
+              if (error.exitCode !== 0) console.log(`${pc.dim("Hint:")} Run ${pc.cyan("/commands")} for syntax and examples.`);
+              continue;
+            }
+            console.log(`${pc.red("Could not run command:")} ${friendlyError(error)}`);
+            console.log(`${pc.dim("Hint:")} Run ${pc.cyan(`/commands`)} for syntax and examples.`);
+          }
+        }
+      } finally {
+        terminal.close();
+      }
+
+      if (!restartSetup) break;
+      console.log(pc.dim("Starting provider setup again…"));
+      forceProviderSetup = true;
+    }
+  } finally {
+    shellActive = false;
+  }
+  console.log(pc.dim("Goodbye."));
+}
+
+async function showShellHeader(version: string, setupPending = false): Promise<void> {
   const project = await loadProjectConfig();
   const startupProvider = resolveProvider();
   const configuredProvider = startupProvider.value ?? project.config.provider ?? "nebius";
@@ -121,91 +224,22 @@ export async function startInteractiveShell(program: Command, version: string): 
     : "nebius";
   const startupModel = resolveConfigValue(OKFGEN_MODEL_ENV_KEY);
   const configuredModel = startupModel.value ?? project.config.model ?? providers[startupProviderName].defaultModel;
+  const providerLabel = setupPending ? pc.yellow("choose below") : pc.bold(providers[startupProviderName].label);
+  const modelLabel = setupPending
+    ? pc.dim("selected after provider")
+    : configuredModel ? pc.bold(configuredModel) : pc.dim("choose during /generate");
   console.log(boxen([
     `${pc.cyan(">_")}  ${pc.bold("OKFgen")}  ${pc.dim(`v${version}  Open Knowledge Format toolkit`)}`,
     "",
-    `${pc.dim("model:")}     ${configuredModel ? pc.bold(configuredModel) : pc.dim("choose during /generate")}  ${pc.cyan("/model to change")}`,
+    `${pc.dim("provider:")}  ${providerLabel}`,
+    `${pc.dim("model:")}     ${modelLabel}${setupPending ? "" : `  ${pc.cyan("/model to change")}`}`,
     `${pc.dim("directory:")} ${pc.bold(formatHomePath(process.cwd()))}`,
   ].join("\n"), { borderStyle: "round", borderColor: "cyan", padding: { left: 1, right: 1 }, margin: { bottom: 1 } }));
   console.log(`${pc.dim("Built with love by")} ${terminalLink("Arindam", "https://github.com/Arindam200")}`);
-  console.log(`${pc.dim("—")} ${pc.cyan("Ready")} ${pc.dim("— /generate to start · /commands for everything")}`);
+}
 
-  const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    while (true) {
-      const input = (await questionWithCommandHints(terminal, `\n${pc.cyan(">")} `)).trim();
-      if (!input) continue;
-      if (!input.startsWith("/")) {
-        console.log(pc.yellow("Use a slash command to get started."));
-        console.log(`${pc.dim("Hint:")} ${pc.cyan('/generate "Document our API" --source ./docs')}`);
-        continue;
-      }
-
-      let args: string[];
-      try {
-        args = splitCommandLine(input.slice(1));
-      } catch (error) {
-        console.log(pc.red(error instanceof Error ? error.message : String(error)));
-        continue;
-      }
-      const [command, ...rest] = args;
-      if (!command) continue;
-      if (command === "exit" || command === "quit") break;
-      if (command === "help" || command === "commands") {
-        printCommandHelp();
-        continue;
-      }
-      try {
-        if (command === "status" || command === "config") {
-          if (rest[0] === "save") await savePreferences();
-          else if (rest[0] === "reset") await resetPreferences();
-          else printStatus();
-          continue;
-        }
-        if (command === "provider") {
-          await changeProvider(rest[0]);
-          continue;
-        }
-        if (command === "model") {
-          await changeModel(rest.join(" "));
-          continue;
-        }
-        if (command === "api-key") {
-          await changeApiKey();
-          continue;
-        }
-      } catch (error) {
-        if (!(error instanceof PromptCancelledError)) {
-          console.log(`${pc.red("Could not update configuration:")} ${friendlyError(error)}`);
-        }
-        continue;
-      }
-      if (!["generate", "update", "view", "validate", "providers"].includes(command)) {
-        console.log(pc.yellow(`Unknown command /${command}.`));
-        console.log(`${pc.dim("Hint:")} Type ${pc.cyan("/commands")} to see the available commands.`);
-        continue;
-      }
-
-      try {
-        const invocation = shellInvocation(command, rest);
-        await program.parseAsync(["node", "okfgen", ...invocation]);
-        const hint = commandHint(invocation[0] ?? command);
-        if (hint) console.log(`\n${pc.dim("Next:")} ${hint}`);
-      } catch (error) {
-        if (error instanceof PromptCancelledError) continue;
-        if (error instanceof CommanderError) {
-          if (error.exitCode !== 0) console.log(`${pc.dim("Hint:")} Run ${pc.cyan("/commands")} for syntax and examples.`);
-          continue;
-        }
-        console.log(`${pc.red("Could not run command:")} ${friendlyError(error)}`);
-        console.log(`${pc.dim("Hint:")} Run ${pc.cyan(`/commands`)} for syntax and examples.`);
-      }
-    }
-  } finally {
-    shellActive = false;
-    terminal.close();
-  }
-  console.log(pc.dim("Goodbye."));
+async function runProviderSetup(program: Command): Promise<void> {
+  await program.parseAsync(["node", "okfgen", "provider"]);
 }
 
 function terminalLink(label: string, url: string): string {
@@ -273,7 +307,9 @@ async function questionWithCommandHints(
 }
 
 function shellInvocation(command: string, rest: string[]): string[] {
-  if ((command === "view" || command === "validate") && rest.length === 0 && session.output) return [command, session.output];
+  if (["view", "validate", "lint", "migrate"].includes(command) && rest.length === 0 && session.output) {
+    return [command, session.output];
+  }
   if (command === "update") {
     if (!session.output) throw new Error("There is no previous bundle in this session. Run /generate first.");
     const request = rest.length ? rest : ["Refresh this bundle from the latest source material"];
@@ -347,8 +383,8 @@ async function savePreferences(): Promise<void> {
 }
 
 async function resetPreferences(): Promise<void> {
-  await saveOkfgenEnv({ [OKFGEN_PROVIDER_ENV_KEY]: "", [OKFGEN_MODEL_ENV_KEY]: "" });
-  console.log(pc.green("Cleared saved provider and model preferences."));
+  await resetOkfgenEnv();
+  console.log(pc.green("Cleared saved provider settings and API keys."));
 }
 
 function sourceLabel(source: string, envKey?: string): string {

@@ -19,8 +19,9 @@ import {
 import { friendlyError, PromptCancelledError, registerDiagnosticSecret, unwrapPrompt as unwrap } from "./diagnostics.js";
 import { formatHomePath, isInteractiveShellActive, rememberGeneration, showFirstRunWordmark, showWordmark, startInteractiveShell } from "./interactive.js";
 import { lintBundle } from "./lint.js";
+import { migrateBundle } from "./migrate.js";
 import { fetchNebiusModels, formatModelLabel, providerNames, providers, resolveApiKey, type ProviderName } from "./providers.js";
-import { createProjectConfig, DEFAULT_PROJECT_CONFIG, loadProjectConfig } from "./project-config.js";
+import { createProjectConfig, DEFAULT_PROJECT_CONFIG, loadProjectConfig, resolveProjectBaseUrl } from "./project-config.js";
 import { validateBundle } from "./validate.js";
 import { VERSION } from "./version.js";
 import { startViewer } from "./viewer.js";
@@ -34,6 +35,7 @@ interface GenerateFlags {
   config?: string;
   baseUrl?: string;
   force?: boolean;
+  prune?: boolean;
   log: boolean;
   view?: boolean;
   viewPort: string;
@@ -105,7 +107,7 @@ program
 program
   .command("generate", { isDefault: true })
   .alias("update")
-  .description("Generate an OKF v0.1 knowledge bundle")
+  .description("Generate an OKF v0.2 knowledge bundle")
   .argument("[request]", "what knowledge the bundle should capture")
   .addOption(new Option("-p, --provider <provider>", "LLM provider").choices([...providerNames]))
   .option("-m, --model <model>", "provider model ID")
@@ -115,6 +117,7 @@ program
   .option("--config <file>", "project configuration file")
   .option("--base-url <url>", "override the provider base URL")
   .option("--force", "write into a non-empty directory that is not an existing OKF bundle")
+  .option("--prune", "delete existing concepts omitted from the generated plan")
   .option("--no-log", "do not generate log.md")
   .option("--view", "open the generated bundle in the visual explorer")
   .option("--view-port <port>", "visual explorer port", "4173")
@@ -160,7 +163,11 @@ program
       p.log.success(`${providers[provider].envKey} detected · credential value remains hidden`);
     }
 
-    const baseUrl = resolveConfigValue(OKFGEN_BASE_URL_ENV_KEY, flags.baseUrl).value ?? project.config.baseUrl;
+    const baseUrl = resolveProjectBaseUrl(
+      provider,
+      resolveConfigValue(OKFGEN_BASE_URL_ENV_KEY, flags.baseUrl),
+      project.config.baseUrl,
+    );
     let model = resolveConfigValue(OKFGEN_MODEL_ENV_KEY, flags.model).value ?? project.config.model;
     if (!model) {
       if (interactive) model = await promptModel(provider, apiKey, baseUrl);
@@ -234,6 +241,7 @@ program
         outputDirectory,
         sources,
         force: flags.force,
+        prune: flags.prune,
         includeLog,
         onProgress: (event) => spin?.message(event.message),
       });
@@ -291,6 +299,23 @@ program
     const created = await createProjectConfig(file, flags.force);
     p.log.success(`Created ${path.relative(process.cwd(), created) || path.basename(created)}`);
     p.log.info(`Edit the sources and model, then run ${pc.bold("okfgen generate \"Describe this knowledge\"")}`);
+  });
+
+program
+  .command("migrate")
+  .description("Migrate an OKF v0.1 or unversioned bundle to v0.2")
+  .argument("[directory]", "bundle directory", ".")
+  .option("--dry-run", "report the migration without writing files")
+  .option("--json", "print machine-readable JSON")
+  .action(async (directory: string, flags: { dryRun?: boolean; json?: boolean }) => {
+    const result = await migrateBundle(directory, { dryRun: flags.dryRun });
+    if (flags.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      return;
+    }
+    const action = result.dryRun ? "Would migrate" : result.changed ? "Migrated" : "Already current";
+    process.stdout.write(`${pc.green(action)}  ${result.directory} · OKF ${result.fromVersion ?? "unversioned"} → ${result.toVersion}\n`);
+    if (result.files.length) process.stdout.write(`${pc.dim("Files:")} ${result.files.join(", ")}\n`);
   });
 
 program

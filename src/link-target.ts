@@ -6,7 +6,7 @@ export type MarkdownLinkTarget =
   | { kind: "resolved"; path: string; fragment?: string; hasMarkdownPath: boolean };
 
 export function resolveMarkdownLinkTarget(from: string, rawTarget: string): MarkdownLinkTarget {
-  if (/^(?:[a-z][a-z\d+.-]*:)/i.test(rawTarget)) return { kind: "ignored" };
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(rawTarget)) return { kind: "ignored" };
 
   let decoded: string;
   try {
@@ -15,7 +15,8 @@ export function resolveMarkdownLinkTarget(from: string, rawTarget: string): Mark
     return { kind: "invalid" };
   }
 
-  const [rawPath = "", fragment] = decoded.split("#", 2);
+  const [pathWithQuery = "", fragment] = decoded.split("#", 2);
+  const [rawPath = ""] = pathWithQuery.split("?", 1);
   if (rawPath.endsWith("/") || (rawPath && !rawPath.endsWith(".md"))) return { kind: "ignored" };
 
   const target = !rawPath

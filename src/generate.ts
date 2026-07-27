@@ -15,6 +15,7 @@ export interface GenerateOptions extends ModelOptions {
   outputDirectory: string;
   sources?: string[];
   force?: boolean;
+  prune?: boolean;
   includeLog?: boolean;
   modelInstance?: BaseChatModel;
   onProgress?: (event: GenerationProgress) => void;
@@ -41,16 +42,25 @@ export async function generateBundle(options: GenerateOptions): Promise<Generate
   const existingBundleContext = existingBundle ? await loadSources([existingBundle.root], {
     filter: (file) => file !== existingLogPath,
   }) : "";
-  const messages = buildGenerationMessages(options.request, context, existingBundleContext);
+  const messages = buildGenerationMessages(options.request, context, existingBundleContext, { allowPrune: options.prune });
   const model = options.modelInstance ?? createChatModel(options);
   options.onProgress?.({ stage: "model", message: existingBundle ? "Asking the model to improve the bundle" : "Asking the model to design the bundle" });
-  const plan = await invokeForPlan(model, messages, options.onProgress);
+  const modelPlan = await invokeForPlan(model, messages, options.onProgress);
+  const existingPaths = new Set(existingBundle?.conceptPaths.map((conceptPath) => conceptPath.toLocaleLowerCase()) ?? []);
+  const plan: BundlePlan = {
+    ...modelPlan,
+    concepts: modelPlan.concepts.map((concept) => existingPaths.has(concept.path.toLocaleLowerCase())
+      ? concept
+      : { ...concept, status: "draft" }),
+  };
   options.onProgress?.({ stage: "write", message: `Writing ${plan.concepts.length} concept${plan.concepts.length === 1 ? "" : "s"}` });
   const rendered = await renderBundle(plan, options.outputDirectory, {
     force: options.force,
+    prune: options.prune,
     includeLog: options.includeLog,
+    generatedBy: generationActor(options.provider, options.model),
   });
-  options.onProgress?.({ stage: "validate", message: "Validating OKF v0.1 conformance" });
+  options.onProgress?.({ stage: "validate", message: "Validating OKF v0.2 conformance" });
   const validation = await validateBundle(options.outputDirectory);
   if (!validation.valid) {
     const errors = validation.issues.filter((issue) => issue.severity === "error");
@@ -59,23 +69,43 @@ export async function generateBundle(options: GenerateOptions): Promise<Generate
   return { mode: rendered.mode, plan, files: rendered.files, validation };
 }
 
+function generationActor(provider: string, model: string): string {
+  const version = `${provider}-${model}`.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return `okfgen/${version || "unknown-model"}`;
+}
+
 async function invokeForPlan(model: BaseChatModel, messages: BaseMessageLike[], onProgress?: GenerateOptions["onProgress"]): Promise<BundlePlan> {
   const response = await model.invoke(messages);
   try {
     return parseBundlePlan(response.content);
   } catch (firstError) {
     onProgress?.({ stage: "repair", message: "Repairing the model response" });
+    const truncated = finishReason(response) === "length";
     const repairMessages: BaseMessageLike[] = [
       ...messages,
       { role: "assistant", content: textContent(response.content).slice(0, 50_000) },
       {
         role: "user",
-        content: `Your response was not valid for the required JSON shape. Correct it and return only the complete JSON object. Validation error: ${errorMessage(firstError)}`,
+        content: truncated
+          ? `Your response was cut off at the provider's output limit. Return a smaller but complete JSON object. Use fewer concepts, keep every body concise, and prioritize the most useful project knowledge. The response must close every string, object, and array. Validation error: ${errorMessage(firstError)}`
+          : `Your response was not valid for the required JSON shape. Correct it and return only the complete JSON object. Validation error: ${errorMessage(firstError)}`,
       },
     ];
     const repaired = await model.invoke(repairMessages);
-    return parseBundlePlan(repaired.content);
+    try {
+      return parseBundlePlan(repaired.content);
+    } catch (repairError) {
+      if (finishReason(repaired) === "length") {
+        throw new Error("The provider reached its output limit while generating the bundle plan, including the repair attempt. Select fewer source files, narrow the generation request, or choose a model with a larger output limit.", { cause: repairError });
+      }
+      throw repairError;
+    }
   }
+}
+
+function finishReason(response: { response_metadata?: Record<string, unknown> }): string | undefined {
+  const reason = response.response_metadata?.finish_reason;
+  return typeof reason === "string" ? reason : undefined;
 }
 
 function textContent(content: unknown): string {

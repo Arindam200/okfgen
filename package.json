@@ -1,6 +1,6 @@
 {
   "name": "okfgen",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Generate and validate Open Knowledge Format bundles with LangChain and your preferred model provider.",
   "author": {
     "name": "Arindam",
@@ -39,9 +39,10 @@
     "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsup && tsc -p tsconfig.build.json --emitDeclarationOnly --declaration --outDir dist",
     "dev": "tsx src/cli.ts",
     "test": "vitest run",
+    "test:stress": "npm run build && node scripts/stress-cli.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run build",
+    "check": "npm run typecheck && npm test && npm run build && node scripts/stress-cli.mjs",
     "prepublishOnly": "npm run check"
   },
   "keywords": [

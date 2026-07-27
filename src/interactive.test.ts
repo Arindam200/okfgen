@@ -18,7 +18,7 @@ describe("interactive shell", () => {
 
   it("documents every interactive command with slash syntax", () => {
     const help = commandHelpText();
-    for (const command of ["/generate", "/update", "/view", "/validate", "/providers", "/provider", "/model", "/api-key", "/status", "/config", "/commands", "/exit"]) {
+    for (const command of ["/generate", "/update", "/view", "/validate", "/lint", "/migrate", "/providers", "/provider", "/model", "/api-key", "/status", "/config", "/commands", "/exit"]) {
       expect(help).toContain(command);
     }
   });

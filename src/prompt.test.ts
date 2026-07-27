@@ -13,6 +13,13 @@ describe("generation prompts", () => {
 
     expect(system).toContain("complete improved replacement plan, not a patch or partial list");
     expect(system).toContain("Preserve accurate existing knowledge");
+    expect(system).toContain("OKF) v0.2");
+    expect(system).toContain("Record provenance in sources");
+    expect(system).toContain("[Install guide](/setup/install.md)");
+    expect(system).toContain("When the plan contains more than one concept");
+    expect(system).toContain("Do not populate generated or verified");
+    expect(system).toContain("omitted concepts are preserved");
+    expect(system).not.toContain("# Citations when applicable");
     expect(user).toContain("Existing OKF bundle to improve:");
     expect(user).toContain("Existing authentication guidance");
   });

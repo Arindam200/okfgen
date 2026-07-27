@@ -21,7 +21,7 @@ export const providers: Record<ProviderName, ProviderDefinition> = {
     label: "Nebius Token Factory",
     hint: "Hosted open-source models through an OpenAI-compatible API",
     envKey: "NEBIUS_API_KEY",
-    defaultModel: "zai-org/GLM-5.2",
+    defaultModel: "openai/gpt-oss-120b",
     requiresKey: true,
   },
   openrouter: {
@@ -77,8 +77,12 @@ export function createChatModel(options: ModelOptions): BaseChatModel {
         temperature,
         maxRetries: options.maxRetries,
         streamUsage: false,
+        modelKwargs: {
+          response_format: { type: "json_object" },
+        },
         configuration: {
           baseURL: options.baseUrl ?? "https://api.tokenfactory.nebius.com/v1/",
+          timeout: 300_000,
         },
       });
     case "openrouter":
@@ -102,6 +106,7 @@ export function createChatModel(options: ModelOptions): BaseChatModel {
         apiKey: requireApiKey(options),
         temperature,
         maxRetries: options.maxRetries,
+        ...(options.baseUrl ? { configuration: { baseURL: options.baseUrl } } : {}),
       });
     case "anthropic":
       return new ChatAnthropic({

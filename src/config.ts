@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { providerNames, providers, type ProviderName } from "./providers.js";
@@ -58,6 +58,7 @@ export async function saveOkfgenEnv(updates: EnvMap, filePath = okfgenEnvPath, e
     if (value.trim()) next[key] = value.trim();
     else delete next[key];
   }
+  await assertNotSymlink(filePath);
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   await chmod(path.dirname(filePath), 0o700);
   await writeFile(filePath, formatEnv(next), { encoding: "utf8", mode: 0o600 });
@@ -69,10 +70,25 @@ export async function saveOkfgenEnv(updates: EnvMap, filePath = okfgenEnvPath, e
     if (!clean) {
       const inherited = inheritedValues.get(key);
       if (inherited !== undefined) environment[key] = inherited;
-      else if (environment[key] === current[key]) delete environment[key];
+      else if (environment[key] === current[key] || sessionKeys.has(key)) delete environment[key];
       sessionKeys.delete(key);
     }
   }
+}
+
+async function assertNotSymlink(filePath: string): Promise<void> {
+  try {
+    if ((await lstat(filePath)).isSymbolicLink()) {
+      throw new Error(`Refusing to write configuration through a symbolic link: ${filePath}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+}
+
+export async function resetOkfgenEnv(filePath = okfgenEnvPath, environment = process.env): Promise<void> {
+  await saveOkfgenEnv(Object.fromEntries(managedEnvKeys.map((key) => [key, ""])), filePath, environment);
 }
 
 export function setSessionConfig(key: string, value: string, environment = process.env): void {
