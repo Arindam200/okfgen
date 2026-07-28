@@ -123,7 +123,14 @@ export async function startInteractiveShell(program: Command, version: string): 
       const setupPending = forceProviderSetup || !resolveProvider().value;
       forceProviderSetup = false;
       await showShellHeader(version, setupPending);
-      if (setupPending) await runProviderSetup(program);
+      if (setupPending) {
+        try {
+          await runProviderSetup(program);
+        } catch (error) {
+          if (!(error instanceof PromptCancelledError) && !(error instanceof CommanderError)) throw error;
+          console.log(pc.dim("Provider setup cancelled. Use /provider when you are ready."));
+        }
+      }
       console.log(`${pc.dim("—")} ${pc.cyan("Ready")} ${pc.dim("— /generate to start · /commands for everything")}`);
 
       let restartSetup = false;
@@ -153,7 +160,11 @@ export async function startInteractiveShell(program: Command, version: string): 
             continue;
           }
           try {
-            if (command === "status" || command === "config") {
+            if (command === "status") {
+              printStatus();
+              continue;
+            }
+            if (command === "config") {
               if (rest[0] === "save") await savePreferences();
               else if (rest[0] === "reset") {
                 await resetPreferences();

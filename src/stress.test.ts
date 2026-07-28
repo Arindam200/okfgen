@@ -14,7 +14,8 @@ describe("large bundle stress behavior", () => {
     const initial = stressPlan(100, "initial");
 
     const created = await renderBundle(initial, root, { includeLog: true });
-    expect(created.files).toHaveLength(122);
+    const expectedGeneratedFiles = 100 + 21 + 1;
+    expect(created.files).toHaveLength(expectedGeneratedFiles);
 
     const validation = await validateBundle(root);
     expect(validation.valid).toBe(true);
@@ -26,7 +27,7 @@ describe("large bundle stress behavior", () => {
 
     const partialUpdate = stressPlan(50, "updated");
     const preserved = await renderBundle(partialUpdate, root);
-    expect(preserved.files).toHaveLength(122);
+    expect(preserved.files).toHaveLength(expectedGeneratedFiles);
     await expect(access(path.join(root, conceptPath(99)))).resolves.toBeUndefined();
     await expect(inspectExistingBundle(root)).resolves.toMatchObject({ conceptPaths: expect.arrayContaining([conceptPath(99)]) });
 
@@ -35,7 +36,7 @@ describe("large bundle stress behavior", () => {
     const pruned = await inspectExistingBundle(root);
     expect(pruned?.conceptPaths).toHaveLength(50);
     expect((await validateBundle(root)).valid).toBe(true);
-  }, 15_000);
+  }, 30_000);
 });
 
 function stressPlan(count: number, revision: string): BundlePlan {

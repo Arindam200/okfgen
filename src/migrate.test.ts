@@ -21,6 +21,45 @@ describe("OKF bundle migration", () => {
     await expect(readFile(path.join(root, "guide.md"), "utf8")).resolves.toBe(concept);
   });
 
+  it("preserves unrelated root frontmatter formatting and comments", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "okfgen-migrate-"));
+    const index = [
+      "---",
+      "# Keep this comment",
+      "owner: &owner 'docs team'",
+      "reviewer: *owner",
+      "okf_version: '0.1' # legacy",
+      "---",
+      "",
+      "# Legacy",
+      "",
+      "# Concepts",
+      "",
+      "* [Guide](guide.md)",
+      "",
+    ].join("\n");
+    await writeFile(path.join(root, "index.md"), index, "utf8");
+    await writeFile(path.join(root, "guide.md"), "---\ntype: Guide\n---\n\nBody.\n", "utf8");
+
+    await migrateBundle(root);
+
+    expect(await readFile(path.join(root, "index.md"), "utf8"))
+      .toBe(index.replace("okf_version: '0.1' # legacy", "okf_version: '0.2' # legacy"));
+  });
+
+  it("leaves an already-current v0.2 bundle byte-for-byte unchanged", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "okfgen-migrate-"));
+    const index = "---\n# current\nokf_version: '0.2'\nowner: docs\n---\n\n# Current\n";
+    await writeFile(path.join(root, "index.md"), index, "utf8");
+    await writeFile(path.join(root, "guide.md"), "---\ntype: Guide\n---\n\nBody.\n", "utf8");
+
+    const result = await migrateBundle(root);
+
+    expect(result.changed).toBe(false);
+    expect(result.files).toEqual([]);
+    await expect(readFile(path.join(root, "index.md"), "utf8")).resolves.toBe(index);
+  });
+
   it("creates a root index for a conformant unversioned bundle", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "okfgen-migrate-"));
     await writeFile(path.join(root, "guide.md"), "---\ntype: Guide\ntitle: Guide\n---\n\nBody.\n", "utf8");

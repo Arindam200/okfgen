@@ -1,10 +1,10 @@
-import { lstat, mkdir, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import matter from "gray-matter";
 import { parse as parseYaml, stringify } from "yaml";
 import { inspectExistingBundle, type ExistingBundle } from "./existing-bundle.js";
-import { assertNoSymlinkPathComponents } from "./filesystem-safety.js";
+import { assertNoSymlinkPathComponents, writeFileAtomically } from "./filesystem-safety.js";
 import { OKF_VERSION, type BundlePlan, type Concept } from "./schema.js";
 import { VERSION } from "./version.js";
 
@@ -89,14 +89,16 @@ export async function renderBundle(
     if (!unchanged) {
       await assertNoSymlinkTraversal(root, concept.path);
       await mkdir(path.dirname(destination), { recursive: true });
-      await writeFile(destination, renderConcept(concept, now, generatedBy, existingContent === undefined), "utf8");
+      await writeFileAtomically(destination, renderConcept(concept, now, generatedBy, existingContent === undefined), {
+        label: "bundle output",
+      });
     }
     files.push(concept.path);
   }
 
   const retainedConcepts = existingBundle && !options.prune
     ? existingBundle.conceptPaths
-      .filter((conceptPath) => !resolvedConcepts.some((concept) => concept.path.toLocaleLowerCase() === conceptPath.toLocaleLowerCase()))
+      .filter((conceptPath) => !resolvedConcepts.some((concept) => concept.path.toLowerCase() === conceptPath.toLowerCase()))
       .map((conceptPath) => conceptForIndex(conceptPath, existingBundle.conceptContents[conceptPath]!))
     : [];
   for (const concept of retainedConcepts) files.push(concept.path);
@@ -107,7 +109,7 @@ export async function renderBundle(
     const destination = safeDestination(root, relativePath);
     await assertNoSymlinkTraversal(root, relativePath);
     await mkdir(path.dirname(destination), { recursive: true });
-    await writeFile(destination, content, "utf8");
+    await writeFileAtomically(destination, content, { label: "bundle output" });
     files.push(relativePath);
   }
 
@@ -118,7 +120,7 @@ export async function renderBundle(
   if (options.includeLog !== false) {
     const log = renderLog(resolvedPlan, now, existingBundle, options.prune ?? false);
     await assertNoSymlinkTraversal(root, "log.md");
-    await writeFile(path.join(root, "log.md"), log, "utf8");
+    await writeFileAtomically(path.join(root, "log.md"), log, { label: "bundle output" });
     files.push("log.md");
   }
 
@@ -166,7 +168,7 @@ function matchExistingConceptPaths(
   if (!existingBundle) return new Map();
   const byNormalized = new Map<string, string>();
   for (const conceptPath of existingBundle.conceptPaths) {
-    const normalized = conceptPath.toLocaleLowerCase();
+    const normalized = conceptPath.toLowerCase();
     const duplicate = byNormalized.get(normalized);
     if (duplicate && duplicate !== conceptPath) {
       throw new Error(`Existing bundle has case-colliding concept paths: ${duplicate}, ${conceptPath}`);
@@ -174,7 +176,7 @@ function matchExistingConceptPaths(
     byNormalized.set(normalized, conceptPath);
   }
   return new Map(plan.concepts.flatMap((concept) => {
-    const match = byNormalized.get(concept.path.toLocaleLowerCase());
+    const match = byNormalized.get(concept.path.toLowerCase());
     return match ? [[concept.path, match] as const] : [];
   }));
 }
@@ -255,7 +257,7 @@ function buildIndexes(plan: BundlePlan): Map<string, string> {
       sections.push("# Concepts\n\n" + concepts.map((concept) => {
         const title = concept.title ?? humanize(path.posix.basename(concept.path, ".md"));
         const description = concept.description ? ` - ${inlineText(concept.description)}` : "";
-        return `* [${linkLabel(title)}](${path.posix.basename(concept.path)})${description}`;
+        return `* [${linkLabel(title)}](${encodeURIComponent(path.posix.basename(concept.path))})${description}`;
       }).join("\n"));
     }
 
@@ -468,10 +470,10 @@ async function removeStaleGeneratedFiles(
   nextGeneratedFiles: Set<string>,
   removedAhead = new Set<string>(),
 ): Promise<void> {
-  const normalizedNext = new Set([...nextGeneratedFiles].map((relativePath) => relativePath.toLocaleLowerCase()));
+  const normalizedNext = new Set([...nextGeneratedFiles].map((relativePath) => relativePath.toLowerCase()));
   const staleFiles = existingBundle.markdownFiles.filter((relativePath) => {
     return path.posix.basename(relativePath) !== "log.md"
-      && !normalizedNext.has(relativePath.toLocaleLowerCase())
+      && !normalizedNext.has(relativePath.toLowerCase())
       && !removedAhead.has(relativePath);
   });
 
@@ -484,7 +486,10 @@ async function removeFilesAndEmptyDirectories(root: string, relativePaths: strin
     await unlink(safeDestination(root, relativePath));
   }
 
-  const directories = [...new Set(relativePaths.map((relativePath) => path.posix.dirname(relativePath)))]
+  const directories = [...new Set(relativePaths.flatMap((relativePath) => {
+    const segments = path.posix.dirname(relativePath).split("/").filter((segment) => segment && segment !== ".");
+    return segments.map((_, index) => segments.slice(0, index + 1).join("/"));
+  }))]
     .filter((directory) => directory !== ".")
     .sort((a, b) => b.split("/").length - a.split("/").length);
   for (const directory of directories) {

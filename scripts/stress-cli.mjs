@@ -170,7 +170,9 @@ try {
 
   const viewer = await startViewer(bundle);
   viewerChild = viewer.child;
-  const viewerResponse = await fetch(viewer.url);
+  const viewerResponse = await fetch(viewer.url, {
+    signal: AbortSignal.timeout(10_000),
+  });
   assert.equal(viewerResponse.status, 200);
   const html = await viewerResponse.text();
   assert.match(html, /window\.OKF_DATA/);
@@ -198,6 +200,8 @@ async function run(arguments_) {
     env: environment,
     encoding: "utf8",
     maxBuffer: 10 * 1024 * 1024,
+    timeout: 60_000,
+    killSignal: "SIGTERM",
   });
 }
 

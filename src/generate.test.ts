@@ -114,6 +114,28 @@ describe("bundle generation", () => {
       outputDirectory: root,
     })).rejects.toThrow("output limit");
   });
+
+  it("recognizes provider-specific truncation metadata", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "okfgen-generate-"));
+    const repairedPlan = bundlePlan("Concise guidance");
+    const invoke = vi.fn()
+      .mockResolvedValueOnce({
+        content: '{"title":"Large","description":"Large plan","concepts":[',
+        response_metadata: { done_reason: "length" },
+      })
+      .mockResolvedValueOnce({ content: JSON.stringify(repairedPlan) });
+
+    await generateBundle({
+      provider: "ollama",
+      model: "test-model",
+      modelInstance: { invoke } as unknown as BaseChatModel,
+      request: "Create guidance",
+      outputDirectory: root,
+    });
+
+    const repairMessages = invoke.mock.calls[1]?.[0] as Array<{ content: string }> | undefined;
+    expect(repairMessages?.at(-1)?.content).toContain("cut off at the provider's output limit");
+  });
 });
 
 function bundlePlan(body: string): BundlePlan {

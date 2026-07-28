@@ -27,6 +27,12 @@ describe("Nebius model discovery", () => {
     expect((model as unknown as { clientConfig: { timeout?: number } }).clientConfig.timeout).toBe(300_000);
   });
 
+  it("does not force JSON mode on arbitrary Nebius models", () => {
+    const model = createChatModel({ provider: "nebius", model: "third-party/model", apiKey: "test-key" });
+    const params = (model as unknown as { invocationParams(): Record<string, unknown> }).invocationParams();
+    expect(params.response_format).toBeUndefined();
+  });
+
   it("prefers an explicit key and trims terminal credentials", () => {
     const original = process.env.OPENAI_API_KEY;
     process.env.OPENAI_API_KEY = "  terminal  ";

@@ -10,7 +10,7 @@ describe("OKF bundle rendering", () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "okfgen-render-"));
     const initialPlan = plan([
       concept("keep.md", "Original content"),
-      concept("retired/old.md", "Old content"),
+      concept("retired/archive/old.md", "Old content"),
     ]);
     await expect(renderBundle(initialPlan, root, { now: new Date("2026-07-10T10:00:00Z") }))
       .resolves.toMatchObject({ mode: "created" });
@@ -28,8 +28,8 @@ describe("OKF bundle rendering", () => {
     expect(result.mode).toBe("updated");
     await expect(readFile(path.join(root, "keep.md"), "utf8")).resolves.toContain("Improved content");
     await expect(readFile(path.join(root, "new/added.md"), "utf8")).resolves.toContain("New content");
-    await expect(access(path.join(root, "retired/old.md"))).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(access(path.join(root, "retired/index.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(path.join(root, "retired", "archive", "old.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(path.join(root, "retired"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(readFile(path.join(root, "notes.txt"), "utf8")).resolves.toBe("Do not remove me.\n");
 
     const log = await readFile(path.join(root, "log.md"), "utf8");
@@ -39,7 +39,7 @@ describe("OKF bundle rendering", () => {
     expect(log.indexOf("## 2026-07-11")).toBeLessThan(log.indexOf("## 2026-07-10"));
     expect(log).toContain("**Update**: At 2026-07-11T10:00:00.000Z, changed [keep.md](/keep.md) (body).");
     expect(log).toContain("**Creation**: At 2026-07-11T10:00:00.000Z, added [new/added.md](/new/added.md).");
-    expect(log).toContain("**Deprecation**: At 2026-07-11T10:00:00.000Z, removed [retired/old.md](/retired/old.md).");
+    expect(log).toContain("**Deprecation**: At 2026-07-11T10:00:00.000Z, removed [retired/archive/old.md](/retired/archive/old.md).");
   });
 
   it("still protects non-OKF non-empty directories", async () => {

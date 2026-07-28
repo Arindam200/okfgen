@@ -1,8 +1,9 @@
-import { access, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import type { ResolvedConfigValue } from "./config.js";
+import { writeFileAtomically } from "./filesystem-safety.js";
 import { providerNames, type ProviderName } from "./providers.js";
 
 export const DEFAULT_PROJECT_CONFIG = "okfgen.config.yml";
@@ -71,22 +72,17 @@ export async function loadProjectConfig(filePath?: string): Promise<{ config: Pr
 
 export async function createProjectConfig(filePath = DEFAULT_PROJECT_CONFIG, force = false): Promise<string> {
   const resolvedPath = path.resolve(filePath);
-  if (!force) {
-    try {
-      await access(resolvedPath);
-      throw new Error(`${path.basename(resolvedPath)} already exists. Use --force to replace it.`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+  let entry;
+  try {
+    entry = await lstat(resolvedPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  if (force) {
-    try {
-      if ((await lstat(resolvedPath)).isSymbolicLink()) {
-        throw new Error(`Refusing to replace a symbolic link: ${resolvedPath}`);
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+  if (entry?.isSymbolicLink()) {
+    throw new Error(`Refusing to replace a symbolic link: ${resolvedPath}`);
+  }
+  if (entry && !force) {
+    throw new Error(`${path.basename(resolvedPath)} already exists. Use --force to replace it.`);
   }
   const content = `# OKFgen project configuration
 # Nebius is the hosted default. Set NEBIUS_API_KEY in your environment.
@@ -105,6 +101,6 @@ output: ./okfgen-bundle
 log: true
 `;
   await mkdir(path.dirname(resolvedPath), { recursive: true });
-  await writeFile(resolvedPath, content, "utf8");
+  await writeFileAtomically(resolvedPath, content, { label: "project configuration" });
   return resolvedPath;
 }

@@ -29,7 +29,7 @@ function normalizeModelPlan(value: unknown): unknown {
     for (const key of ["title", "description", "resource", "stale_after", "runtime", "computation"]) {
       if (concept[key] == null || (typeof concept[key] === "string" && !concept[key].trim())) delete concept[key];
     }
-    for (const key of ["sources", "usage_window", "generated", "verified", "status", "parameters", "executor", "attester", "metadata"]) {
+    for (const key of ["sources", "usage_window", "status", "parameters", "executor", "attester", "metadata"]) {
       if (concept[key] == null) delete concept[key];
     }
     // Generation is not verification. These fields are restored only from an
@@ -38,11 +38,11 @@ function normalizeModelPlan(value: unknown): unknown {
     delete concept.verified;
     if (concept.tags == null) delete concept.tags;
     if (concept.body == null) delete concept.body;
-    for (const key of ["usage_window", "generated"]) {
-      const nested = concept[key];
+    {
+      const nested = concept.usage_window;
       if (nested && typeof nested === "object" && !Array.isArray(nested)) {
         const values = Object.values(nested as Record<string, unknown>);
-        if (values.some((item) => item == null || (typeof item === "string" && !item.trim()))) delete concept[key];
+        if (values.some((item) => item == null || (typeof item === "string" && !item.trim()))) delete concept.usage_window;
       }
     }
     for (const key of ["executor", "attester"]) {

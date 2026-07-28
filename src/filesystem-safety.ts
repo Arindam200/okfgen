@@ -1,4 +1,5 @@
-import { lstat } from "node:fs/promises";
+import { lstat, open, rename, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 export async function assertNoSymlinkPathComponents(target: string, label: string): Promise<void> {
@@ -16,6 +17,33 @@ export async function assertNoSymlinkPathComponents(target: string, label: strin
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
     }
+  }
+}
+
+export async function writeFileAtomically(
+  target: string,
+  content: string,
+  options: { label: string; mode?: number },
+): Promise<void> {
+  const absolute = path.resolve(target);
+  await assertNoSymlinkPathComponents(absolute, options.label);
+  const temporary = path.join(
+    path.dirname(absolute),
+    `.${path.basename(absolute)}.${process.pid}.${randomUUID()}.tmp`,
+  );
+  let handle;
+  try {
+    handle = await open(temporary, "wx", options.mode);
+    await handle.writeFile(content, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await assertNoSymlinkPathComponents(path.dirname(absolute), options.label);
+    await rename(temporary, absolute);
+  } catch (error) {
+    await handle?.close().catch(() => undefined);
+    await unlink(temporary).catch(() => undefined);
+    throw error;
   }
 }
 

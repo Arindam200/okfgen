@@ -87,4 +87,14 @@ describe("project configuration", () => {
     await expect(createProjectConfig(linked, true)).rejects.toThrow("symbolic link");
     await expect(readFile(outside, "utf8")).resolves.toBe("KEEP: true\n");
   });
+
+  it.skipIf(process.platform === "win32")("rejects a dangling config symlink without force", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "okfgen-project-"));
+    const outside = path.join(root, "missing-outside.yml");
+    const linked = path.join(root, "okfgen.config.yml");
+    await symlink(outside, linked);
+
+    await expect(createProjectConfig(linked)).rejects.toThrow("symbolic link");
+    await expect(readFile(outside, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+  });
 });

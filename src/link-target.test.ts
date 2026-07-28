@@ -27,4 +27,26 @@ describe("Markdown link resolution", () => {
     expect(resolveMarkdownLinkTarget("guide.md", "//example.test/page.md")).toEqual({ kind: "ignored" });
     expect(resolveMarkdownLinkTarget("guide.md", "%E0%A4%A")).toEqual({ kind: "invalid" });
   });
+
+  it("decodes path and fragment components without misreading encoded delimiters", () => {
+    expect(resolveMarkdownLinkTarget("guides/start.md", "my%23file.md#section%3Fone")).toEqual({
+      kind: "resolved",
+      path: "guides/my#file.md",
+      fragment: "section?one",
+      hasMarkdownPath: true,
+    });
+    expect(resolveMarkdownLinkTarget("guides/start.md", "my%3Ffile.md?version=2")).toEqual({
+      kind: "resolved",
+      path: "guides/my?file.md",
+      hasMarkdownPath: true,
+    });
+  });
+
+  it("preserves normalized upward traversal for callers to reject at the bundle boundary", () => {
+    expect(resolveMarkdownLinkTarget("guide.md", "../../secrets.md")).toEqual({
+      kind: "resolved",
+      path: "../../secrets.md",
+      hasMarkdownPath: true,
+    });
+  });
 });

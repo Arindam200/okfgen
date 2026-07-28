@@ -6,9 +6,11 @@ import { inspectExistingBundle } from "./existing-bundle.js";
 import { buildGenerationMessages } from "./prompt.js";
 import { parseBundlePlan } from "./model-output.js";
 import { renderBundle } from "./render.js";
+import type { BundlePlan } from "./schema.js";
 import { loadSources } from "./sources.js";
 import { validateBundle, type ValidationResult } from "./validate.js";
-import type { BundlePlan } from "./schema.js";
+
+const MODEL_REQUEST_TIMEOUT_MS = 300_000;
 
 export interface GenerateOptions extends ModelOptions {
   request: string;
@@ -46,10 +48,10 @@ export async function generateBundle(options: GenerateOptions): Promise<Generate
   const model = options.modelInstance ?? createChatModel(options);
   options.onProgress?.({ stage: "model", message: existingBundle ? "Asking the model to improve the bundle" : "Asking the model to design the bundle" });
   const modelPlan = await invokeForPlan(model, messages, options.onProgress);
-  const existingPaths = new Set(existingBundle?.conceptPaths.map((conceptPath) => conceptPath.toLocaleLowerCase()) ?? []);
+  const existingPaths = new Set(existingBundle?.conceptPaths.map((conceptPath) => conceptPath.toLowerCase()) ?? []);
   const plan: BundlePlan = {
     ...modelPlan,
-    concepts: modelPlan.concepts.map((concept) => existingPaths.has(concept.path.toLocaleLowerCase())
+    concepts: modelPlan.concepts.map((concept) => existingPaths.has(concept.path.toLowerCase())
       ? concept
       : { ...concept, status: "draft" }),
   };
@@ -75,7 +77,7 @@ function generationActor(provider: string, model: string): string {
 }
 
 async function invokeForPlan(model: BaseChatModel, messages: BaseMessageLike[], onProgress?: GenerateOptions["onProgress"]): Promise<BundlePlan> {
-  const response = await model.invoke(messages);
+  const response = await model.invoke(messages, { signal: AbortSignal.timeout(MODEL_REQUEST_TIMEOUT_MS) });
   try {
     return parseBundlePlan(response.content);
   } catch (firstError) {
@@ -91,7 +93,7 @@ async function invokeForPlan(model: BaseChatModel, messages: BaseMessageLike[], 
           : `Your response was not valid for the required JSON shape. Correct it and return only the complete JSON object. Validation error: ${errorMessage(firstError)}`,
       },
     ];
-    const repaired = await model.invoke(repairMessages);
+    const repaired = await model.invoke(repairMessages, { signal: AbortSignal.timeout(MODEL_REQUEST_TIMEOUT_MS) });
     try {
       return parseBundlePlan(repaired.content);
     } catch (repairError) {
@@ -104,8 +106,11 @@ async function invokeForPlan(model: BaseChatModel, messages: BaseMessageLike[], 
 }
 
 function finishReason(response: { response_metadata?: Record<string, unknown> }): string | undefined {
-  const reason = response.response_metadata?.finish_reason;
-  return typeof reason === "string" ? reason : undefined;
+  for (const key of ["finish_reason", "stop_reason", "done_reason"]) {
+    const reason = response.response_metadata?.[key];
+    if (typeof reason === "string") return reason;
+  }
+  return undefined;
 }
 
 function textContent(content: unknown): string {

@@ -57,13 +57,13 @@ export async function buildViewerData(directory: string): Promise<ViewerData> {
     const raw = await readFile(file, "utf8");
     const parsed = matter(raw);
     const lexicalData = lexicalFrontmatter(raw) ?? parsed.data;
-    const title = stringValue(parsed.data.title) || humanize(path.basename(id, ".md"));
+    const title = stringValue(lexicalData.title) || humanize(path.basename(id, ".md"));
     const generated = recordValue(lexicalData.generated);
     const verified = Array.isArray(lexicalData.verified) ? lexicalData.verified : lexicalData.verified ? [lexicalData.verified] : [];
-    const staleAfter = temporalValue(lexicalData.stale_after, true);
-    const resource = stringValue(parsed.data.resource);
-    const sources = Array.isArray(parsed.data.sources)
-      ? parsed.data.sources.flatMap((source: unknown) => {
+    const staleAfter = isoDateValue(lexicalData.stale_after);
+    const resource = stringValue(lexicalData.resource);
+    const sources = Array.isArray(lexicalData.sources)
+      ? lexicalData.sources.flatMap((source: unknown) => {
         const value = recordValue(source);
         const resource = stringValue(value?.resource);
         return resource ? [{
@@ -77,15 +77,15 @@ export async function buildViewerData(directory: string): Promise<ViewerData> {
       concept: {
         id,
         title,
-        description: stringValue(parsed.data.description),
-        type: stringValue(parsed.data.type) || "Concept",
-        tags: Array.isArray(parsed.data.tags) ? parsed.data.tags.map(String) : [],
+        description: stringValue(lexicalData.description),
+        type: stringValue(lexicalData.type) || "Concept",
+        tags: Array.isArray(lexicalData.tags) ? lexicalData.tags.map(String) : [],
         ...(isSafeViewerResource(resource) ? { resource } : {}),
-        ...(temporalValue(generated?.at) || temporalValue(parsed.data.timestamp)
-          ? { updatedAt: temporalValue(generated?.at) || temporalValue(parsed.data.timestamp) }
+        ...(temporalValue(generated?.at) || temporalValue(lexicalData.timestamp)
+          ? { updatedAt: temporalValue(generated?.at) || temporalValue(lexicalData.timestamp) }
           : {}),
         ...(stringValue(generated?.by) ? { generatedBy: stringValue(generated?.by) } : {}),
-        status: lifecycleStatus(parsed.data.status),
+        status: lifecycleStatus(lexicalData.status),
         stale: Boolean(staleAfter && currentIsoDate() >= staleAfter),
         ...(staleAfter ? { staleAfter } : {}),
         trustTier: trustTier(verified),
@@ -210,6 +210,15 @@ function temporalValue(value: unknown, dateOnly = false): string {
     return dateOnly ? value.toISOString().slice(0, 10) : value.toISOString();
   }
   return stringValue(value);
+}
+
+function isoDateValue(value: unknown): string {
+  const candidate = temporalValue(value, true);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return "";
+  const parsed = new Date(`${candidate}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === candidate
+    ? candidate
+    : "";
 }
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {

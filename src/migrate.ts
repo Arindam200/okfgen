@@ -1,9 +1,9 @@
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import matter from "gray-matter";
 import { stringify } from "yaml";
 import { inspectExistingBundle } from "./existing-bundle.js";
-import { assertNoSymlinkPathComponents } from "./filesystem-safety.js";
+import { assertNoSymlinkPathComponents, writeFileAtomically } from "./filesystem-safety.js";
 import { OKF_VERSION } from "./schema.js";
 import { validateBundle, type ValidationResult } from "./validate.js";
 
@@ -32,6 +32,17 @@ export async function migrateBundle(
     const errors = before.issues.filter((issue) => issue.severity === "error");
     throw new Error(`Cannot migrate an invalid bundle: ${errors.map((issue) => `${issue.file}: ${issue.message}`).join("; ")}`);
   }
+  if (existing.version === OKF_VERSION) {
+    return {
+      directory: root,
+      fromVersion: existing.version,
+      toVersion: OKF_VERSION,
+      changed: false,
+      dryRun: options.dryRun ?? false,
+      files: [],
+      validation: before,
+    };
+  }
 
   const indexPath = path.join(root, "index.md");
   await assertSafeIndex(indexPath);
@@ -43,7 +54,9 @@ export async function migrateBundle(
     : undefined;
   const changed = currentIndex !== nextIndex;
 
-  if (changed && !options.dryRun) await writeFile(indexPath, nextIndex, "utf8");
+  if (changed && !options.dryRun) {
+    await writeFileAtomically(indexPath, nextIndex, { label: "bundle migration" });
+  }
   const validation = options.dryRun ? before : await validateBundle(root);
   return {
     directory: root,
@@ -75,9 +88,24 @@ async function assertSafeIndex(indexPath: string): Promise<void> {
 }
 
 function migrateExistingIndex(content: string): string {
-  const parsed = matter(content);
-  const frontmatter = { ...parsed.data, okf_version: OKF_VERSION };
-  return `---\n${stringify(frontmatter).trimEnd()}\n---\n${parsed.content.startsWith("\n") ? "" : "\n"}${parsed.content}`;
+  const newline = content.startsWith("---\r\n") ? "\r\n" : content.startsWith("---\n") ? "\n" : undefined;
+  if (!newline) {
+    throw new Error("Root index has invalid YAML frontmatter.");
+  }
+  const frontmatterStart = 3 + newline.length;
+  const closing = content.indexOf(`${newline}---`, frontmatterStart);
+  if (closing < 0) throw new Error("Root index has invalid YAML frontmatter.");
+  const frontmatter = content.slice(frontmatterStart, closing);
+  let replaced = false;
+  const nextFrontmatter = frontmatter.replace(
+    /^([ \t]*okf_version[ \t]*:[ \t]*)(["']?)0\.1\2([ \t]*(?:#.*)?)(\r?)$/m,
+    (_match, prefix: string, quote: string, suffix: string, carriageReturn: string) => {
+      replaced = true;
+      return `${prefix}${quote}${OKF_VERSION}${quote}${suffix}${carriageReturn}`;
+    },
+  );
+  if (!replaced) throw new Error("Root index does not contain a replaceable OKF v0.1 version field.");
+  return `${content.slice(0, frontmatterStart)}${nextFrontmatter}${content.slice(closing)}`;
 }
 
 function synthesizeRootIndex(

@@ -81,7 +81,7 @@ export const bundlePlanSchema = z.object({
 }).superRefine((plan, context) => {
   const paths = new Map<string, number>();
   for (const [index, concept] of plan.concepts.entries()) {
-    const normalized = concept.path.toLocaleLowerCase();
+    const normalized = concept.path.toLowerCase();
     const previous = paths.get(normalized);
     if (previous !== undefined) {
       context.addIssue({

@@ -23,4 +23,12 @@ describe("generation prompts", () => {
     expect(user).toContain("Existing OKF bundle to improve:");
     expect(user).toContain("Existing authentication guidance");
   });
+
+  it("allows omission only when pruning is explicitly enabled", () => {
+    const messages = buildGenerationMessages("Remove obsolete guidance", "", "Existing", { allowPrune: true });
+    const system = String((messages[0] as { content: string }).content);
+
+    expect(system).toContain("omitted concepts will be deleted because pruning was explicitly enabled");
+    expect(system).not.toContain("omitted concepts are preserved by the renderer");
+  });
 });
