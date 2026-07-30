@@ -6,16 +6,22 @@ export type MarkdownLinkTarget =
   | { kind: "resolved"; path: string; fragment?: string; hasMarkdownPath: boolean };
 
 export function resolveMarkdownLinkTarget(from: string, rawTarget: string): MarkdownLinkTarget {
-  if (/^(?:[a-z][a-z\d+.-]*:)/i.test(rawTarget)) return { kind: "ignored" };
+  if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(rawTarget)) return { kind: "ignored" };
 
-  let decoded: string;
+  const hashIndex = rawTarget.indexOf("#");
+  const pathWithQuery = hashIndex < 0 ? rawTarget : rawTarget.slice(0, hashIndex);
+  const rawFragment = hashIndex < 0 ? undefined : rawTarget.slice(hashIndex + 1);
+  const queryIndex = pathWithQuery.indexOf("?");
+  const encodedPath = queryIndex < 0 ? pathWithQuery : pathWithQuery.slice(0, queryIndex);
+  let rawPath: string;
+  let fragment: string | undefined;
   try {
-    decoded = decodeURIComponent(rawTarget);
+    rawPath = decodeURIComponent(encodedPath);
+    fragment = rawFragment === undefined ? undefined : decodeURIComponent(rawFragment);
   } catch {
     return { kind: "invalid" };
   }
 
-  const [rawPath = "", fragment] = decoded.split("#", 2);
   if (rawPath.endsWith("/") || (rawPath && !rawPath.endsWith(".md"))) return { kind: "ignored" };
 
   const target = !rawPath

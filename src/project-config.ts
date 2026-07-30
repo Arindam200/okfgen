@@ -1,8 +1,10 @@
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
-import { providerNames } from "./providers.js";
+import type { ResolvedConfigValue } from "./config.js";
+import { writeFileAtomically } from "./filesystem-safety.js";
+import { providerNames, type ProviderName } from "./providers.js";
 
 export const DEFAULT_PROJECT_CONFIG = "okfgen.config.yml";
 
@@ -17,6 +19,25 @@ export const projectConfigSchema = z.object({
 });
 
 export type ProjectConfig = z.infer<typeof projectConfigSchema>;
+
+export function resolveProjectBaseUrl(
+  provider: ProviderName,
+  configured: ResolvedConfigValue,
+  projectBaseUrl?: string,
+): string | undefined {
+  if (configured.value) return configured.value;
+  if (!projectBaseUrl) return undefined;
+  if (provider === "ollama" && isLoopbackUrl(projectBaseUrl)) return projectBaseUrl;
+  throw new Error(
+    "Project configuration may set baseUrl only to a loopback Ollama endpoint. "
+    + "Explicitly trust any remote endpoint with --base-url or OKFGEN_BASE_URL.",
+  );
+}
+
+function isLoopbackUrl(value: string): boolean {
+  const hostname = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return hostname === "localhost" || hostname === "::1" || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+}
 
 export async function findProjectConfig(startDirectory = process.cwd()): Promise<string | undefined> {
   let directory = path.resolve(startDirectory);
@@ -51,18 +72,22 @@ export async function loadProjectConfig(filePath?: string): Promise<{ config: Pr
 
 export async function createProjectConfig(filePath = DEFAULT_PROJECT_CONFIG, force = false): Promise<string> {
   const resolvedPath = path.resolve(filePath);
-  if (!force) {
-    try {
-      await access(resolvedPath);
-      throw new Error(`${path.basename(resolvedPath)} already exists. Use --force to replace it.`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
+  let entry;
+  try {
+    entry = await lstat(resolvedPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (entry?.isSymbolicLink()) {
+    throw new Error(`Refusing to replace a symbolic link: ${resolvedPath}`);
+  }
+  if (entry && !force) {
+    throw new Error(`${path.basename(resolvedPath)} already exists. Use --force to replace it.`);
   }
   const content = `# OKFgen project configuration
 # Nebius is the hosted default. Set NEBIUS_API_KEY in your environment.
 provider: nebius
-model: zai-org/GLM-5.2
+model: openai/gpt-oss-120b
 
 # To use a local model instead, replace the two lines above with:
 # provider: ollama
@@ -75,6 +100,7 @@ sources:
 output: ./okfgen-bundle
 log: true
 `;
-  await writeFile(resolvedPath, content, "utf8");
+  await mkdir(path.dirname(resolvedPath), { recursive: true });
+  await writeFileAtomically(resolvedPath, content, { label: "project configuration" });
   return resolvedPath;
 }

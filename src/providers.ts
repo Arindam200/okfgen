@@ -4,6 +4,8 @@ import { ChatOllama } from "@langchain/ollama";
 import { ChatOpenAI } from "@langchain/openai";
 import { ChatOpenRouter } from "@langchain/openrouter";
 
+const MODEL_REQUEST_TIMEOUT_MS = 300_000;
+
 export const providerNames = ["nebius", "openrouter", "ollama", "openai", "anthropic"] as const;
 export type ProviderName = (typeof providerNames)[number];
 
@@ -21,7 +23,7 @@ export const providers: Record<ProviderName, ProviderDefinition> = {
     label: "Nebius Token Factory",
     hint: "Hosted open-source models through an OpenAI-compatible API",
     envKey: "NEBIUS_API_KEY",
-    defaultModel: "zai-org/GLM-5.2",
+    defaultModel: "openai/gpt-oss-120b",
     requiresKey: true,
   },
   openrouter: {
@@ -77,8 +79,12 @@ export function createChatModel(options: ModelOptions): BaseChatModel {
         temperature,
         maxRetries: options.maxRetries,
         streamUsage: false,
+        ...(supportsNebiusJsonMode(options.model)
+          ? { modelKwargs: { response_format: { type: "json_object" } } }
+          : {}),
         configuration: {
           baseURL: options.baseUrl ?? "https://api.tokenfactory.nebius.com/v1/",
+          timeout: MODEL_REQUEST_TIMEOUT_MS,
         },
       });
     case "openrouter":
@@ -95,6 +101,7 @@ export function createChatModel(options: ModelOptions): BaseChatModel {
         baseUrl: options.baseUrl ?? "http://127.0.0.1:11434",
         temperature,
         maxRetries: options.maxRetries,
+        fetch: fetchWithTimeout,
       });
     case "openai":
       return new ChatOpenAI({
@@ -102,6 +109,10 @@ export function createChatModel(options: ModelOptions): BaseChatModel {
         apiKey: requireApiKey(options),
         temperature,
         maxRetries: options.maxRetries,
+        configuration: {
+          ...(options.baseUrl ? { baseURL: options.baseUrl } : {}),
+          timeout: MODEL_REQUEST_TIMEOUT_MS,
+        },
       });
     case "anthropic":
       return new ChatAnthropic({
@@ -109,8 +120,19 @@ export function createChatModel(options: ModelOptions): BaseChatModel {
         anthropicApiKey: requireApiKey(options),
         temperature,
         maxRetries: options.maxRetries,
+        clientOptions: { timeout: MODEL_REQUEST_TIMEOUT_MS },
       });
   }
+}
+
+function supportsNebiusJsonMode(model: string): boolean {
+  return model.toLowerCase() === "openai/gpt-oss-120b";
+}
+
+function fetchWithTimeout(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const timeout = AbortSignal.timeout(MODEL_REQUEST_TIMEOUT_MS);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetch(input, { ...init, signal });
 }
 
 export function resolveApiKey(provider: ProviderName, explicit?: string): string | undefined {

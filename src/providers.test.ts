@@ -1,7 +1,38 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchNebiusModels, formatModelLabel, resolveApiKey } from "./providers.js";
+import { createChatModel, fetchNebiusModels, formatModelLabel, resolveApiKey } from "./providers.js";
 
 describe("Nebius model discovery", () => {
+  it("constructs every supported provider integration", () => {
+    const expectedConstructors = {
+      nebius: "ChatOpenAI",
+      openrouter: "ChatOpenRouter",
+      ollama: "ChatOllama",
+      openai: "ChatOpenAI",
+      anthropic: "ChatAnthropic",
+    } as const;
+    for (const [provider, constructorName] of Object.entries(expectedConstructors)) {
+      const model = createChatModel({
+        provider: provider as keyof typeof expectedConstructors,
+        model: "test-model",
+        ...(provider === "ollama" ? {} : { apiKey: "test-key" }),
+      });
+      expect(model.constructor.name).toBe(constructorName);
+    }
+  });
+
+  it("requests JSON output from Nebius generation models", () => {
+    const model = createChatModel({ provider: "nebius", model: "openai/gpt-oss-120b", apiKey: "test-key" });
+    const params = (model as unknown as { invocationParams(): Record<string, unknown> }).invocationParams();
+    expect(params.response_format).toEqual({ type: "json_object" });
+    expect((model as unknown as { clientConfig: { timeout?: number } }).clientConfig.timeout).toBe(300_000);
+  });
+
+  it("does not force JSON mode on arbitrary Nebius models", () => {
+    const model = createChatModel({ provider: "nebius", model: "third-party/model", apiKey: "test-key" });
+    const params = (model as unknown as { invocationParams(): Record<string, unknown> }).invocationParams();
+    expect(params.response_format).toBeUndefined();
+  });
+
   it("prefers an explicit key and trims terminal credentials", () => {
     const original = process.env.OPENAI_API_KEY;
     process.env.OPENAI_API_KEY = "  terminal  ";
@@ -13,6 +44,18 @@ describe("Nebius model discovery", () => {
       else process.env.OPENAI_API_KEY = original;
     }
   });
+
+  it("honors an OpenAI-compatible base URL override", () => {
+    const model = createChatModel({
+      provider: "openai",
+      model: "test-model",
+      apiKey: "test-key",
+      baseUrl: "http://127.0.0.1:9999/v1",
+    });
+    expect((model as unknown as { clientConfig: { baseURL?: string } }).clientConfig.baseURL)
+      .toBe("http://127.0.0.1:9999/v1");
+  });
+
   it("formats model IDs for people without changing the underlying ID", () => {
     expect(formatModelLabel("openai/gpt-oss-120b")).toBe("GPT OSS 120B (OpenAI)");
     expect(formatModelLabel("meta-llama/Meta-Llama-3.3-70B-Instruct")).toBe("Llama 3.3 70B Instruct (Meta)");
