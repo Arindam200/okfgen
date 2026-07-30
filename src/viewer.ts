@@ -6,7 +6,7 @@ import matter from "gray-matter";
 import { marked } from "marked";
 import open from "open";
 import sanitizeHtml from "sanitize-html";
-import { parse as parseYaml } from "yaml";
+import { isActor, isIsoDate, isIsoDateTime, lexicalFrontmatter, recordValue, temporalValue } from "./frontmatter.js";
 
 export interface ViewerOptions {
   directory: string;
@@ -132,18 +132,6 @@ export async function buildViewerData(directory: string): Promise<ViewerData> {
   };
 }
 
-function lexicalFrontmatter(content: string): Record<string, unknown> | undefined {
-  const normalized = content.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) return undefined;
-  const closing = normalized.indexOf("\n---", 4);
-  if (closing < 0) return undefined;
-  try {
-    return recordValue(parseYaml(normalized.slice(4, closing)));
-  } catch {
-    return undefined;
-  }
-}
-
 export async function startViewer(options: ViewerOptions): Promise<ViewerServer> {
   const data = await buildViewerData(options.directory);
   const host = options.host ?? "127.0.0.1";
@@ -205,26 +193,9 @@ function stringValue(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function temporalValue(value: unknown, dateOnly = false): string {
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return dateOnly ? value.toISOString().slice(0, 10) : value.toISOString();
-  }
-  return stringValue(value);
-}
-
 function isoDateValue(value: unknown): string {
   const candidate = temporalValue(value, true);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return "";
-  const parsed = new Date(`${candidate}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === candidate
-    ? candidate
-    : "";
-}
-
-function recordValue(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
+  return isIsoDate(candidate) ? candidate : "";
 }
 
 function lifecycleStatus(value: unknown): ViewerConcept["status"] {
@@ -236,21 +207,10 @@ function trustTier(events: unknown[]): ViewerConcept["trustTier"] {
     const record = recordValue(event);
     const actor = stringValue(record?.by);
     const at = temporalValue(record?.at);
-    return isVerificationActor(actor) && isIsoDateTime(at) ? [actor] : [];
+    return isActor(actor) && isIsoDateTime(at) ? [actor] : [];
   });
   if (actors.some((actor) => actor.startsWith("human:"))) return "human-reviewed";
   return actors.length > 0 ? "machine-confirmed" : "unverified";
-}
-
-function isVerificationActor(value: string): boolean {
-  return /^(?:human|process):\S+$/.test(value) || /^[^/\s]+\/\S+$/.test(value);
-}
-
-function isIsoDateTime(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(value) || Number.isNaN(Date.parse(value))) return false;
-  const date = value.slice(0, 10);
-  const parsed = new Date(`${date}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 
 function currentIsoDate(): string {

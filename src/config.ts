@@ -77,13 +77,15 @@ export async function saveOkfgenEnv(updates: EnvMap, filePath = okfgenEnvPath, e
 }
 
 async function assertNotSymlink(filePath: string): Promise<void> {
+  let stats;
   try {
-    if ((await lstat(filePath)).isSymbolicLink()) {
-      throw new Error(`Refusing to write configuration through a symbolic link: ${filePath}`);
-    }
+    stats = await lstat(filePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
+  }
+  if (stats.isSymbolicLink()) {
+    throw new Error(`Refusing to write configuration through a symbolic link: ${filePath}`);
   }
 }
 

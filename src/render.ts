@@ -2,9 +2,10 @@ import { lstat, mkdir, readdir, rmdir, unlink } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import matter from "gray-matter";
-import { parse as parseYaml, stringify } from "yaml";
+import { stringify } from "yaml";
 import { inspectExistingBundle, type ExistingBundle } from "./existing-bundle.js";
 import { assertNoSymlinkPathComponents, writeFileAtomically } from "./filesystem-safety.js";
+import { lexicalFrontmatter } from "./frontmatter.js";
 import { OKF_VERSION, type BundlePlan, type Concept } from "./schema.js";
 import { VERSION } from "./version.js";
 
@@ -408,21 +409,6 @@ function mergeWithExistingConcept(concept: Concept, content: string): Concept {
   if (Object.keys(metadata).length > 0) merged.metadata = metadata;
   else delete merged.metadata;
   return merged;
-}
-
-function lexicalFrontmatter(content: string, fallback: Record<string, unknown>): Record<string, unknown> {
-  const normalized = content.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) return fallback;
-  const closing = normalized.indexOf("\n---", 4);
-  if (closing < 0) return fallback;
-  try {
-    const value = parseYaml(normalized.slice(4, closing));
-    return value && typeof value === "object" && !Array.isArray(value)
-      ? value as Record<string, unknown>
-      : fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 function preservedConceptValue(key: string, value: unknown): unknown {

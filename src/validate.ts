@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import matter from "gray-matter";
-import { parse as parseYaml } from "yaml";
+import { dateString, isActor, isIsoDate, isIsoDateTime, isRecord, lexicalFrontmatter } from "./frontmatter.js";
 import { resolveMarkdownLinkTarget } from "./link-target.js";
 import { LEGACY_OKF_VERSION, OKF_VERSION } from "./schema.js";
 
@@ -59,17 +59,11 @@ function validateConcept(file: string, content: string, issues: ValidationIssue[
     if (typeof parsed.data.type !== "string" || !parsed.data.type.trim()) {
       issues.push({ severity: "error", file, message: "Frontmatter must contain a non-empty type field." });
     }
-    const lexicalData = parseYaml(frontmatterSource(content));
-    validateOptionalFamilies(file, isRecord(lexicalData) ? lexicalData : parsed.data, parsed.content, issues);
+    const lexicalData = lexicalFrontmatter(content, parsed.data) ?? parsed.data;
+    validateOptionalFamilies(file, lexicalData, parsed.content, issues);
   } catch (error) {
     issues.push({ severity: "error", file, message: `Frontmatter is not parseable YAML: ${errorMessage(error)}` });
   }
-}
-
-function frontmatterSource(content: string): string {
-  const normalized = content.replace(/\r\n/g, "\n");
-  const closing = normalized.indexOf("\n---", 4);
-  return closing >= 0 ? normalized.slice(4, closing) : "";
 }
 
 function validateIndex(file: string, content: string, issues: ValidationIssue[]): void {
@@ -288,35 +282,6 @@ function hasInlineComputation(body: string): boolean {
   return /```[\s\S]*?```/.test(section) || /(?:^|\n)(?: {4}|\t)\S/.test(section);
 }
 
-function isActor(value: string): boolean {
-  return /^(?:human|process):\S+$/.test(value) || /^[^/\s]+\/\S+$/.test(value);
-}
-
-function isIsoDateTime(value: unknown): boolean {
-  if (value instanceof Date) return !Number.isNaN(value.getTime());
-  const text = dateString(value);
-  return /^\d{4}-\d{2}-\d{2}T/.test(text)
-    && isIsoDate(text.slice(0, 10))
-    && !Number.isNaN(Date.parse(text));
-}
-
-function isIsoDate(value: unknown): boolean {
-  const text = dateString(value);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
-  const parsed = new Date(`${text}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text;
-}
-
-function dateString(value: unknown): string {
-  return value instanceof Date && !Number.isNaN(value.getTime())
-    ? value.toISOString().slice(0, 10)
-    : typeof value === "string" ? value.trim() : "";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function warn(file: string, message: string, issues: ValidationIssue[]): void {
   issues.push({ severity: "warning", file, message });
 }
@@ -378,7 +343,7 @@ function headingAnchors(content: string): Set<string> {
 }
 
 function slugify(value: string): string {
-  return value.trim().toLocaleLowerCase().replace(/<[^>]+>/g, "").replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s+/g, "-");
+  return value.trim().toLowerCase().replace(/<[^>]+>/g, "").replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s+/g, "-");
 }
 
 async function findMarkdownFiles(directory: string): Promise<string[]> {
