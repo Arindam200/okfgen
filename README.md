@@ -4,6 +4,8 @@ OKFgen generates portable [Open Knowledge Format (OKF) v0.2](https://github.com/
 
 The npm package and installed command are both **`okfgen`**.
 
+[![OKF BundleDex](https://bundledex.net/static-badge.svg)](https://bundledex.net)
+
 ## What It Does
 
 1. Collects source material from files, directories, or HTTP(S) URLs.
